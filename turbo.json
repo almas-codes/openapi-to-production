@@ -12,6 +12,10 @@
       "dependsOn": ["build"],
       "inputs": ["src/**/*.tsx", "src/**/*.ts", "tests/**/*.ts", "test/**/*.ts"]
     },
+    "//#test:e2e": {
+      "dependsOn": ["^build"],
+      "inputs": ["e2e/**/*.ts", "examples/*/openapi.yaml", "vitest.config.ts"]
+    },
     "lint": {}
   }
 }

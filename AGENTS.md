@@ -26,8 +26,7 @@
 - Install: `pnpm install --frozen-lockfile` (never let it rewrite `pnpm-lock.yaml`).
 - Build: `pnpm build` (turbo, `tsc` per package to `dist/`). Verified, about 2 min cold.
 - Typecheck: `pnpm typecheck`. Verified, passes.
-- Tests: `pnpm exec vitest run` (root `vitest.config.ts`, 6 files / 13 tests). Verified, passes. Packages import siblings via `dist/`, so build first.
-- `pnpm test` / `pnpm turbo run test` is **broken**: per-package `vitest run` picks up the root config whose `include` globs are root-relative, so each package reports "No test files found".
+- Tests: `pnpm test` (`turbo run test test:e2e`: per-package `vitest run` plus the root `//#test:e2e` task for `e2e/`; 6 files / 14 tests). Verified, passes. `pnpm exec vitest run` runs everything once from the root. Packages import siblings via `dist/`, so build first. Packages without tests use `vitest run --passWithNoTests`.
 - Lint: `pnpm lint` is a no-op (no package defines a `lint` script). No ESLint config exists.
 - Format: `pnpm format` runs `prettier --write` over the whole repo. With no Prettier config it reformats many files, so scope it to the files you touched.
 - CLI (after build): `pnpm o2p generate --dry-run` (uses root `o2p.config.ts`) and `pnpm o2p lint examples/petstore/openapi.yaml` (verified on Node 25). `.ts` configs load through native `import()`, which needs a Node with TS type-stripping. On older Node, `generate` silently falls back to an empty config. `pnpm o2p mock --spec <file> --port 4010`, `check`, `diff <old> <new>` (unverified beyond a same-file `diff`).
@@ -37,7 +36,7 @@
 1. `loadSpec(path)` (`packages/core/src/loader/index.ts`) parses YAML/JSON and requires `openapi`/`swagger`, then calls `IrBuilder.build` (`src/ir/builder.ts`) to produce `ApiSpec` (`src/ir/types.ts`). Schemas are hoisted and PascalCased. Operations get their first tag (or `Default`) and a synthesized id if `operationId` is missing. `Schema` is a discriminated union on `kind`: `primitive | array | object | enum | union | ref`.
 2. Config: `defineConfig({ input, generators, lint })` (`src/config/index.ts`). Each `generators` entry is a `ConfiguredGenerator` `{ generator, options, outDir }`, produced by a package's default-export factory such as `react({ out })`.
 3. `runPipeline(cfg, spec)` (`src/pipeline/run.ts`) runs `topoSort` + `toLayers` (`topo-sort.ts`, keyed by `Generator.name`, errors on cycles or missing deps). Layers run in parallel. For each generator it does `optionsSchema.parse(options)` → `generate(ctx)` → `GeneratedFile[]`, resolves paths against `outDir`, then asserts no path collisions (case-insensitive).
-4. Unless `dryRun`, `writeAll` → `safeWrite` (`src/writer/safe-write.ts`). `kind: 'generated'` files get an `o2p-hash:<sha256-16>` first-line header and are overwritten only if the body hash is still intact (otherwise `conflict`, unless `--force`). `kind: 'scaffold'` files are written once and then skipped.
+4. Unless `dryRun`, `writeAll` → `safeWrite` (`src/writer/safe-write.ts`). `kind: 'generated'` files get an `o2p-hash:<sha256-16>` first-line header (`//` for .cs/.ts/.tsx, `<!-- -->` for .html, `#` otherwise; `.json` gets none and is always regenerated) and are overwritten only if the body hash is still intact (otherwise `conflict`, unless `--force`). `kind: 'scaffold'` files are written once and then skipped.
 5. The .NET split (ADR-003): `Controllers/Generated/*ControllerBase.cs` + `Services/Generated/I*Service.cs` are `generated`. `Controllers/*Controller.cs` + `Services/*Service.cs` are `scaffold` and owned by the user.
 
 ## Conventions observed
@@ -55,13 +54,13 @@
 - **Support a new OpenAPI construct**: extend `ApiSpec`/`Schema` in `packages/core/src/ir/types.ts`, normalize it in `ir/builder.ts`, add a case in `packages/core/tests/ir.test.ts`, then handle the new `kind` in every generator's switch plus `mock-server`'s `fakeFromSchema`.
 - **Add/modify a CLI command**: `packages/cli/src/commands/<cmd>.ts` + register it in `packages/cli/src/index.ts` (commander).
 - **Regeneration/conflict behavior**: `packages/core/src/writer/safe-write.ts` + `packages/core/tests/writer.test.ts`.
-- **Add a test**: `packages/<pkg>/tests/<thing>.test.ts`. It is picked up automatically by the root `vitest.config.ts` include.
+- **Add a test**: `packages/<pkg>/tests/<thing>.test.ts`. It is picked up automatically by the root `vitest.config.ts` include (`tests/**` when run per package). If the package had no tests before, drop `--passWithNoTests` from its `test` script.
 
 ## Guardrails
 - Do not edit `pnpm-lock.yaml`, `dist/`, `.turbo/`, `generated/`, or `node_modules/`. Don't add dependencies without justification (`project.mdc`).
 - Public contract, do not break: `@o2p/core` exports (`Generator`, `GeneratedFile`, `FileKind`, `ApiSpec`, `defineGenerator`, `defineConfig`, `runPipeline`, `loadSpec`). Also the `o2p-hash:` header format, generator `name` strings (used by `dependsOn`), CLI flags, and exit codes.
-- Known issues, not yet fixed: `safeWrite` prefixes non-`.cs/.ts/.tsx` files with `# ...`, which corrupts the `.json` (Postman) and `.html` (docs) outputs. `.github/workflows/ci.yml` e2e job references `examples/*/o2p.config.ts`, `examples/*/backend` and `examples/*/frontend`, none of which exist. `handlebars` and `@apidevtools/swagger-parser` are declared but unused.
-- Before finishing: `pnpm build && pnpm typecheck && pnpm exec vitest run`. CI runs `pnpm turbo run lint typecheck test build`, so the per-package test failure above affects CI.
+- Known issues, not yet fixed: `.github/workflows/ci.yml` e2e job references `examples/*/o2p.config.ts`, `examples/*/backend` and `examples/*/frontend`, none of which exist. `handlebars` and `@apidevtools/swagger-parser` are declared but unused.
+- Before finishing: `pnpm build && pnpm typecheck && pnpm test`. CI runs `pnpm turbo run lint typecheck test test:e2e build`.
 
 <!-- BEGIN:turborepo-agent-rules -->
 
