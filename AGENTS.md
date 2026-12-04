@@ -4,9 +4,9 @@
 `o2p` is a TypeScript code generator: one OpenAPI 3.x spec in, a regenerable full stack out (ASP.NET Core API, typed fetch client with Zod, TanStack Query hooks, Next.js server actions, xUnit/Vitest contract tests, Postman collection, docs, and a mock server). Unlike NSwag/openapi-generator, it parses the spec once into a normalized IR, runs pure generators over it, and writes through a hash-guarded writer, so regeneration never overwrites hand-written code. Deeper background: `SPEC.md` (design intent, partly aspirational), `docs/adr/ADR-001`…`ADR-005`, `.cursor/rules/project.mdc` (binding rules).
 
 ## Tech stack
-- Node >= 20, pnpm 9.15 (`packageManager`), Turborepo 2, TypeScript 5.7 (`strict`, ES2022, `module`/`moduleResolution: NodeNext`, ESM `"type": "module"`), Vitest 2.1.
+- Node >= 20 for builds and tests; the CLI needs Node >= 22.18 (or 24) to load `o2p.config.ts` (CI e2e uses 24). pnpm 9.15 (`packageManager`), Turborepo 2, TypeScript 5.7 (`strict`, ES2022, `module`/`moduleResolution: NodeNext`, ESM `"type": "module"`), Vitest 2.1.
 - `@o2p/core`: zod 3, yaml. CLI: commander 12, @clack/prompts, picocolors, chokidar. Mock: fastify 5, @faker-js/faker 9, ajv.
-- Generated .NET targets `net10.0` by default (`framework` option); CI e2e installs .NET 9 SDK.
+- Generated .NET targets `net10.0` by default (`framework` option); CI e2e installs the .NET 10 SDK.
 
 ## Repo map
 - `packages/core`: IR types + builder, spec loader, naming helpers, generator contract, pipeline (topo sort), `SafeWriter`, `defineConfig`.
@@ -17,7 +17,8 @@
 - `packages/gen-nextjs` (`nextjs`, depends on `ts-client`): `actions.ts`.
 - `packages/gen-tests` (`tests`), `packages/gen-postman` (`postman`), `packages/gen-docs` (`docs`).
 - `packages/mock-server`: `startMock(spec, opts)` / `fakeFromSchema` (Fastify).
-- `examples/petstore`, `examples/ecommerce`: only `openapi.yaml` fixtures used by tests. They are listed in `pnpm-workspace.yaml` but contain no `package.json`.
+- `examples/petstore`, `examples/ecommerce`: `openapi.yaml` fixtures plus an `o2p.config.ts` each (dotnet + ts-client output to `examples/<x>/generated/`, gitignored). CI e2e runs generate, check and `dotnet build` on them. They contain no `package.json`.
+- `examples/diff/v1.yaml`, `v2.yaml`: a small before/after pair for `o2p diff`.
 - `e2e/e2e.test.ts`: dry-run of all 7 generators on the ecommerce spec (no network, no browser).
 - `o2p.config.ts`: root dogfood config (ecommerce spec → `./generated/`, gitignored).
 - Dependency direction: `core` ← every `gen-*` and `mock-server` ← `cli`. Generators never import each other; ordering comes from `dependsOn` names.
@@ -26,25 +27,25 @@
 - Install: `pnpm install --frozen-lockfile` (never let it rewrite `pnpm-lock.yaml`).
 - Build: `pnpm build` (turbo, `tsc` per package to `dist/`). Verified, about 2 min cold.
 - Typecheck: `pnpm typecheck`. Verified, passes.
-- Tests: `pnpm test` (`turbo run test test:e2e`: per-package `vitest run` plus the root `//#test:e2e` task for `e2e/`; 6 files / 14 tests). Verified, passes. `pnpm exec vitest run` runs everything once from the root. Packages import siblings via `dist/`, so build first. Packages without tests use `vitest run --passWithNoTests`.
+- Tests: `pnpm test` (`turbo run test test:e2e`: per-package `vitest run` plus the root `//#test:e2e` task for `e2e/`). Verified, passes. `pnpm exec vitest run` runs everything once from the root. Packages import siblings via `dist/`, so build first. Packages without tests use `vitest run --passWithNoTests`.
 - Lint: `pnpm lint` is a no-op (no package defines a `lint` script). No ESLint config exists.
 - Format: `pnpm format` runs `prettier --write` over the whole repo. With no Prettier config it reformats many files, so scope it to the files you touched.
-- CLI (after build): `pnpm o2p generate --dry-run` (uses root `o2p.config.ts`) and `pnpm o2p lint examples/petstore/openapi.yaml` (verified on Node 25). `.ts` configs load through native `import()`, which needs a Node with TS type-stripping. On older Node, `generate` silently falls back to an empty config. `pnpm o2p mock --spec <file> --port 4010`, `check`, `diff <old> <new>` (unverified beyond a same-file `diff`).
+- CLI (after build): `pnpm o2p generate --dry-run` (uses root `o2p.config.ts`) and `pnpm o2p lint examples/petstore/openapi.yaml` (verified on Node 25). `.ts` configs load through native `import()`, which needs a Node with TS type-stripping. On older Node, `generate` silently falls back to an empty config. `pnpm o2p mock --spec <file> --port 4010`, `check`. `pnpm o2p diff examples/diff/v1.yaml examples/diff/v2.yaml` (verified: exit 1, suggests MAJOR). Flags: `--fail-on=breaking|none` (default `breaking`), `--json`.
 - No benchmark scripts exist.
 
 ## Architecture and request flow
 1. `loadSpec(path)` (`packages/core/src/loader/index.ts`) parses YAML/JSON and requires `openapi`/`swagger`, then calls `IrBuilder.build` (`src/ir/builder.ts`) to produce `ApiSpec` (`src/ir/types.ts`). Schemas are hoisted and PascalCased. Operations get their first tag (or `Default`) and a synthesized id if `operationId` is missing. `Schema` is a discriminated union on `kind`: `primitive | array | object | enum | union | ref`.
 2. Config: `defineConfig({ input, generators, lint })` (`src/config/index.ts`). Each `generators` entry is a `ConfiguredGenerator` `{ generator, options, outDir }`, produced by a package's default-export factory such as `react({ out })`.
 3. `runPipeline(cfg, spec)` (`src/pipeline/run.ts`) runs `topoSort` + `toLayers` (`topo-sort.ts`, keyed by `Generator.name`, errors on cycles or missing deps). Layers run in parallel. For each generator it does `optionsSchema.parse(options)` → `generate(ctx)` → `GeneratedFile[]`, resolves paths against `outDir`, then asserts no path collisions (case-insensitive).
-4. Unless `dryRun`, `writeAll` → `safeWrite` (`src/writer/safe-write.ts`). `kind: 'generated'` files get an `o2p-hash:<sha256-16>` first-line header (`//` for .cs/.ts/.tsx, `<!-- -->` for .html, `#` otherwise; `.json` gets none and is always regenerated) and are overwritten only if the body hash is still intact (otherwise `conflict`, unless `--force`). `kind: 'scaffold'` files are written once and then skipped.
+4. Unless `dryRun`, `writeAll` → `safeWrite` (`src/writer/safe-write.ts`). `kind: 'generated'` files get an `o2p-hash:<sha256-16>` first-line header (`//` for .cs/.ts/.tsx, `<!-- -->` for .html, `#` otherwise; `.json` gets none) and are overwritten only if the body hash is still intact (otherwise `conflict`, unless `--force`). JSON ownership uses a sidecar `<file>.o2p-hash` holding the hash of the last generated content: a hand-edited JSON, or one with no sidecar, is a `conflict` too (reason `user-modified` / `no-header`). `kind: 'scaffold'` files are written once and then skipped.
 5. The .NET split (ADR-003): `Controllers/Generated/*ControllerBase.cs` + `Services/Generated/I*Service.cs` are `generated`. `Controllers/*Controller.cs` + `Services/*Service.cs` are `scaffold` and owned by the user.
 
 ## Conventions observed
 - Generator contract (`packages/core/src/types/index.ts`): `Generator<TOpts> { name, dependsOn?, optionsSchema: z.ZodType, generate(ctx) }`, wrapped in `defineGenerator`. Each package exports `XxxOptionsSchema` + `XxxOptions` (zod) and a default factory returning `{ generator, options, outDir: options.out }`.
-- Generators are pure: no fs, no network, only the IR (never raw OpenAPI). Output is built with template strings (no Handlebars templates exist, despite `SPEC.md`). Paths are relative to `outDir`. Group by `op.tag`, name via `pascal`/`camel`/`kebab`/`sanitizeIdentifier` from `@o2p/core`.
+- Generators are pure: no fs, no network, only the IR (never raw OpenAPI). Output is built with template strings (no template engine; `handlebars` was removed). Paths are relative to `outDir`. Group by `op.tag`, name via `pascal`/`camel`/`kebab`/`sanitizeIdentifier` from `@o2p/core`.
 - Output must be deterministic: no timestamps, stable ordering, LF.
 - Relative imports use the `.js` suffix (NodeNext). Use named exports (default export only for generator factories/config). Keep files small (most are under 250 lines).
-- Errors: plain `throw new Error(...)` in core. CLI commands catch, print with picocolors, and `process.exit(code)` (lint error = 2, check drift = 1, diff breaking = 1).
+- Errors: plain `throw new Error(...)` in core. CLI commands catch, print with picocolors, and `process.exit(code)` (lint error = 2, check drift = 1, diff breaking = 1 unless `--fail-on=none`, diff load error = 3).
 - Tests: `packages/<pkg>/tests/*.test.ts` with Vitest `describe/it/expect`. Generator tests `loadSpec` an `examples/*/openapi.yaml`, call `generator.generate` with a no-op `Logger`, and assert with `toContain`. Writer tests use `fs.mkdtemp` temp dirs. There are no snapshot/golden files yet.
 - Rules (`.cursor/rules/project.mdc`): no `any` (use `unknown` + narrowing), TSDoc on public functions, tests in the same change. Existing code (`packages/cli/src/commands/*`, emitted hook code) still uses `any`. Don't copy that.
 
@@ -54,12 +55,14 @@
 - **Support a new OpenAPI construct**: extend `ApiSpec`/`Schema` in `packages/core/src/ir/types.ts`, normalize it in `ir/builder.ts`, add a case in `packages/core/tests/ir.test.ts`, then handle the new `kind` in every generator's switch plus `mock-server`'s `fakeFromSchema`.
 - **Add/modify a CLI command**: `packages/cli/src/commands/<cmd>.ts` + register it in `packages/cli/src/index.ts` (commander).
 - **Regeneration/conflict behavior**: `packages/core/src/writer/safe-write.ts` + `packages/core/tests/writer.test.ts`.
+- **Breaking-change rules (`o2p diff`)**: `packages/core/src/diff/` (`spec-diff.ts` walks operations, `schema-diff.ts` walks schemas, `rules.ts` holds the `RULE_SEVERITY` table). Each rule has a test in `packages/core/tests/diff.test.ts`. The CLI is `packages/cli/src/commands/diff.ts`.
 - **Add a test**: `packages/<pkg>/tests/<thing>.test.ts`. It is picked up automatically by the root `vitest.config.ts` include (`tests/**` when run per package). If the package had no tests before, drop `--passWithNoTests` from its `test` script.
 
 ## Guardrails
 - Do not edit `pnpm-lock.yaml`, `dist/`, `.turbo/`, `generated/`, or `node_modules/`. Don't add dependencies without justification (`project.mdc`).
-- Public contract, do not break: `@o2p/core` exports (`Generator`, `GeneratedFile`, `FileKind`, `ApiSpec`, `defineGenerator`, `defineConfig`, `runPipeline`, `loadSpec`). Also the `o2p-hash:` header format, generator `name` strings (used by `dependsOn`), CLI flags, and exit codes.
-- Known issues, not yet fixed: `.github/workflows/ci.yml` e2e job references `examples/*/o2p.config.ts`, `examples/*/backend` and `examples/*/frontend`, none of which exist. `handlebars` and `@apidevtools/swagger-parser` are declared but unused.
+- Public contract, do not break: `@o2p/core` exports (`Generator`, `GeneratedFile`, `FileKind`, `ApiSpec`, `defineGenerator`, `defineConfig`, `runPipeline`, `loadSpec`). Also the `o2p-hash:` header format, the `<file>.o2p-hash` sidecar, generator `name` strings (used by `dependsOn`), CLI flags, and exit codes.
+- Fixed: the CI e2e job now matches the examples (generate, check, `dotnet build`). `handlebars` and `@apidevtools/swagger-parser` were removed as unused.
+- Known gaps in `o2p diff`: response fields going required→optional, and union changes beyond variant add/remove, are not detected. Removing an optional response field is classed non-breaking.
 - Before finishing: `pnpm build && pnpm typecheck && pnpm test`. CI runs `pnpm turbo run lint typecheck test test:e2e build`.
 
 <!-- BEGIN:turborepo-agent-rules -->

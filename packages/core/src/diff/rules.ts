@@ -1,0 +1,58 @@
+import type { ChangeRule, ChangeSeverity, SpecChange, SuggestedBump } from './types.js';
+
+/** Severity of each rule. Changing an entry here changes CI exit behaviour, so keep it deliberate. */
+export const RULE_SEVERITY: Record<ChangeRule, ChangeSeverity> = {
+  'path-removed': 'breaking',
+  'operation-removed': 'breaking',
+  'operation-added': 'non-breaking',
+  'operation-deprecated': 'documentation',
+  'summary-changed': 'documentation',
+  'info-changed': 'documentation',
+  'security-requirement-added': 'breaking',
+  'security-requirement-removed': 'non-breaking',
+  'parameter-added': 'non-breaking',
+  'parameter-removed': 'non-breaking',
+  'parameter-required': 'breaking',
+  'request-body-added': 'non-breaking',
+  'request-body-removed': 'non-breaking',
+  'request-body-required': 'breaking',
+  'request-field-added': 'non-breaking',
+  'request-field-removed': 'non-breaking',
+  'request-field-required': 'breaking',
+  'response-status-added': 'non-breaking',
+  'response-status-removed': 'breaking',
+  'response-field-added': 'non-breaking',
+  'response-field-removed': 'breaking',
+  'response-optional-field-removed': 'non-breaking',
+  'type-changed': 'breaking',
+  'enum-value-added': 'non-breaking',
+  'enum-value-removed': 'breaking',
+  'union-variant-added': 'non-breaking',
+  'union-variant-removed': 'breaking',
+};
+
+/** Builds a change, taking its severity from {@link RULE_SEVERITY}. */
+export function makeChange(rule: ChangeRule, location: string, message: string): SpecChange {
+  return { rule, severity: RULE_SEVERITY[rule], location, message };
+}
+
+const SEVERITY_ORDER: Record<ChangeSeverity, number> = { breaking: 0, 'non-breaking': 1, documentation: 2 };
+
+/** Sorts changes by severity, then location, so reports are deterministic. */
+export function sortChanges(changes: SpecChange[]): SpecChange[] {
+  return [...changes].sort(
+    (a, b) =>
+      SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] ||
+      a.location.localeCompare(b.location) ||
+      a.rule.localeCompare(b.rule) ||
+      a.message.localeCompare(b.message)
+  );
+}
+
+/** Semver rule: any breaking change means major, additions mean minor, docs-only means patch. */
+export function suggestBump(changes: SpecChange[]): SuggestedBump {
+  if (changes.some((c) => c.severity === 'breaking')) return 'major';
+  if (changes.some((c) => c.severity === 'non-breaking')) return 'minor';
+  if (changes.some((c) => c.severity === 'documentation')) return 'patch';
+  return 'none';
+}

@@ -93,6 +93,33 @@ describe('Safe File Writer', () => {
     expect(htmlAgain.status).toBe('unchanged');
   });
 
+  it('regenerates an untouched JSON file and warns before overwriting a hand-edited one', async () => {
+    const jsonPath = path.join(tempDir, 'collection.json');
+    const gen = (content: string) =>
+      safeWrite({ absPath: jsonPath, path: 'collection.json', content, kind: 'generated' });
+
+    expect((await gen('{"v":1}\n')).status).toBe('created');
+    expect((await gen('{"v":2}\n')).status).toBe('updated');
+
+    await fs.writeFile(jsonPath, '{"v":2,"hand":"edit"}\n', 'utf8');
+    const blocked = await gen('{"v":3}\n');
+    expect(blocked.status).toBe('conflict');
+    expect(blocked.reason).toBe('user-modified');
+    expect(await fs.readFile(jsonPath, 'utf8')).toBe('{"v":2,"hand":"edit"}\n');
+
+    const forced = await safeWrite({ absPath: jsonPath, path: 'collection.json', content: '{"v":3}\n', kind: 'generated' }, { force: true });
+    expect(forced.status).toBe('overwritten');
+  });
+
+  it('warns before overwriting a JSON file that o2p did not generate', async () => {
+    const jsonPath = path.join(tempDir, 'collection.json');
+    await fs.writeFile(jsonPath, '{"mine":true}\n', 'utf8');
+    const outcome = await safeWrite({ absPath: jsonPath, path: 'collection.json', content: '{"v":1}\n', kind: 'generated' });
+    expect(outcome.status).toBe('conflict');
+    expect(outcome.reason).toBe('no-header');
+    expect(await fs.readFile(jsonPath, 'utf8')).toBe('{"mine":true}\n');
+  });
+
   it('skips existing scaffold files', async () => {
     const filePath = path.join(tempDir, 'controller.cs');
     const first = await safeWrite({

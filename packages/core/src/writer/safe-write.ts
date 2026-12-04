@@ -36,6 +36,11 @@ export async function safeWrite(
   const hash = sha(body);
   const next = header(hash, ext) + body;
 
+  // Headerless types (JSON) have no hash line, so ownership is tracked in a sidecar file.
+  if (!header(hash, ext)) {
+    return writeHeaderless(file.absPath, next, hash, opts);
+  }
+
   if (!exists) {
     await fs.mkdir(path.dirname(file.absPath), { recursive: true });
     await fs.writeFile(file.absPath, next, 'utf8');
@@ -43,13 +48,6 @@ export async function safeWrite(
   }
 
   const current = await fs.readFile(file.absPath, 'utf8');
-
-  // Headerless types (JSON) carry no hash, so they are always regenerated.
-  if (!header(hash, ext)) {
-    if (current === next) return { status: 'unchanged', path: file.absPath };
-    await fs.writeFile(file.absPath, next, 'utf8');
-    return { status: 'updated', path: file.absPath };
-  }
 
   const firstLine = current.split('\n')[0] || '';
   const m = /o2p-hash:([a-f0-9]{16})/.exec(firstLine);
@@ -96,6 +94,59 @@ export async function writeAll(
   }
 
   return { written, conflicts, skipped };
+}
+
+/** Sidecar that records the hash of the last content o2p wrote to a headerless file. */
+const sidecarPath = (absPath: string) => `${absPath}.o2p-hash`;
+
+async function readText(filePath: string): Promise<string | undefined> {
+  try {
+    return await fs.readFile(filePath, 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Writes a headerless (JSON) generated file. The file cannot carry a marker, so the
+ * hash of the last generated content lives in `<file>.o2p-hash`. If the file no longer
+ * matches that hash, or has no sidecar at all, it counts as user-owned: `conflict`
+ * (a warning) unless `force` is set.
+ */
+async function writeHeaderless(
+  absPath: string,
+  next: string,
+  hash: string,
+  opts: { force?: boolean }
+): Promise<WriteOutcome> {
+  const marker = sidecarPath(absPath);
+  if (!(await fileExists(absPath))) {
+    await fs.mkdir(path.dirname(absPath), { recursive: true });
+    await fs.writeFile(absPath, next, 'utf8');
+    await fs.writeFile(marker, hash, 'utf8');
+    return { status: 'created', path: absPath };
+  }
+
+  const current = await fs.readFile(absPath, 'utf8');
+  const recorded = (await readText(marker))?.trim();
+
+  if (current === next) {
+    if (recorded !== hash) await fs.writeFile(marker, hash, 'utf8');
+    return { status: 'unchanged', path: absPath };
+  }
+
+  const clean = recorded !== undefined && sha(current) === recorded;
+  if (!clean && !opts.force) {
+    return {
+      status: 'conflict',
+      path: absPath,
+      reason: recorded === undefined ? 'no-header' : 'user-modified',
+    };
+  }
+
+  await fs.writeFile(absPath, next, 'utf8');
+  await fs.writeFile(marker, hash, 'utf8');
+  return { status: clean ? 'updated' : 'overwritten', path: absPath };
 }
 
 async function fileExists(filePath: string): Promise<boolean> {

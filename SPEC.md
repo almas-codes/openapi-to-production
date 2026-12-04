@@ -37,7 +37,7 @@
 | Monorepo | pnpm workspaces + Turborepo |
 | Spec parsing | `@apidevtools/swagger-parser` (validate + bundle + dereference-optional) |
 | CLI | `commander` + `@clack/prompts` + `picocolors` |
-| Templates | `handlebars` (+ typed helpers) for C#; TS emitted via `ts-morph` or template strings |
+| Code emission | Template strings in each generator's `src/index.ts` (no template engine; see 5.7) |
 | Config validation | `zod` |
 | Tests | `vitest`, snapshot (golden) tests, `execa` for E2E |
 | Mock server | `fastify` + `@faker-js/faker` + `ajv` |
@@ -102,7 +102,7 @@ openapi-to-production/
 │  ├─ cli/                       # `o2p` binary
 │  │  └─ src/commands/{init,generate,check,mock,lint,diff}.ts
 │  ├─ gen-dotnet/                # ASP.NET Core API + DTOs + FluentValidation
-│  │  └─ src/{index.ts,type-map.ts,templates/*.hbs}
+│  │  └─ src/{index.ts,type-map.ts}
 │  ├─ gen-ts-client/             # fetch-based typed client + Zod schemas
 │  ├─ gen-react/                 # TanStack Query hooks
 │  ├─ gen-nextjs/                # route handlers, server actions, RSC-safe client
@@ -314,90 +314,24 @@ export function csType(s: Schema, required: boolean): string {
     case 'array':  return `IReadOnlyList<${csType(s.items, true)}>${q}`;
     case 'ref':    return `${pascal(s.name)}${q}`;
     case 'enum':   throw new Error('Inline enums must be hoisted to named schemas by the IR builder');
-    case 'union':  return 'object'; // polymorphism handled via [JsonDerivedType], see template
+    case 'union':  return 'object'; // polymorphism not yet emitted ([JsonDerivedType] is planned)
     case 'object': return s.additionalProperties ? `Dictionary<string, ${csType(s.additionalProperties, true)}>` : 'object';
   }
 }
 ```
 
-### 5.7 .NET templates (`gen-dotnet/src/templates/`)
+### 5.7 .NET output (`gen-dotnet/src/index.ts`)
 
-**`controller-base.cs.hbs`** (generated, always overwritten)
+The C# files are built with TypeScript template strings. There is no template engine: `handlebars` was declared early on but never used, and it has been removed. Each file is emitted with a `kind`, which decides who owns it after the first run (see 5.4):
 
-```hbs
-#nullable enable
-using Microsoft.AspNetCore.Mvc;
-using {{namespace}}.Models;
-using {{namespace}}.Services;
+| File | Kind | Owner after first run |
+|---|---|---|
+| `Models/GeneratedModels.cs`, `Validators/GeneratedValidators.cs`, `GeneratedApiExtensions.cs` | generated | tool (hash-guarded overwrite) |
+| `Controllers/Generated/<Tag>ControllerBase.cs`, `Services/Generated/I<Tag>Service.cs` | generated | tool (hash-guarded overwrite) |
+| `Controllers/<Tag>Controller.cs`, `Services/<Tag>Service.cs` | scaffold | you (written once, never overwritten) |
+| `Program.cs`, `<Namespace>.csproj` | scaffold | you (written once) |
 
-namespace {{namespace}}.Controllers.Generated;
-
-[ApiController]
-[Route("{{basePath}}")]
-public abstract class {{pascal tag}}ControllerBase : ControllerBase
-{
-    protected readonly I{{pascal tag}}Service Service;
-    protected {{pascal tag}}ControllerBase(I{{pascal tag}}Service service) => Service = service;
-{{#each operations}}
-
-    /// <summary>{{summary}}</summary>
-    {{#if deprecated}}[Obsolete]{{/if}}
-    {{#each responses}}[ProducesResponseType({{#if schema}}typeof({{csType schema}}), {{/if}}StatusCodes.Status{{statusConst status}})]
-    {{/each}}
-    [Http{{pascal method}}("{{routeTemplate path}}")]
-    {{#if authorize}}[Authorize]{{/if}}
-    public virtual async Task<ActionResult<{{successType this}}>> {{pascal id}}(
-        {{#each parameters}}[From{{pascal in}}(Name = "{{name}}")] {{csType schema required}} {{camel name}}{{#unless @last}},{{/unless}}
-        {{/each}}{{#if requestBody}}, [FromBody] {{csType requestBody.schema true}} body{{/if}},
-        CancellationToken ct = default)
-        => await Service.{{pascal id}}Async({{argList this}}, ct);
-{{/each}}
-}
-```
-
-**`controller.cs.hbs`** (scaffold: written once, user owns it)
-
-```hbs
-namespace {{namespace}}.Controllers;
-
-public sealed class {{pascal tag}}Controller(I{{pascal tag}}Service service)
-    : Generated.{{pascal tag}}ControllerBase(service);
-```
-
-**`service-interface.cs.hbs`** (generated) and **`service.cs.hbs`** (scaffold, throws `NotImplementedException` with TODO per method).
-
-**`validator.cs.hbs`** (generated FluentValidation, from schema constraints)
-
-```hbs
-public sealed class {{pascal name}}Validator : AbstractValidator<{{pascal name}}>
-{
-    public {{pascal name}}Validator()
-    {
-{{#each properties}}
-        RuleFor(x => x.{{pascal name}})
-            {{#if required}}.NotNull(){{/if}}
-            {{#if schema.constraints.minLength}}.MinimumLength({{schema.constraints.minLength}}){{/if}}
-            {{#if schema.constraints.maxLength}}.MaximumLength({{schema.constraints.maxLength}}){{/if}}
-            {{#if schema.constraints.pattern}}.Matches(@"{{schema.constraints.pattern}}"){{/if}}
-            {{#if schema.constraints.minimum}}.GreaterThanOrEqualTo({{schema.constraints.minimum}}){{/if}};
-{{/each}}
-    }
-}
-```
-
-**DTO output (records, immutable):**
-
-```csharp
-public sealed record Pet(
-    [property: JsonPropertyName("id")] Guid Id,
-    [property: JsonPropertyName("name")] string Name,
-    [property: JsonPropertyName("status")] PetStatus? Status);
-
-[JsonConverter(typeof(JsonStringEnumConverter))]
-public enum PetStatus { Available, Pending, Sold }
-```
-
-Also generate: `ProblemDetails` global handler, `AddGeneratedApi()` DI extension that auto-registers all validators + a `ValidationFilter`, Swagger UI wired to the original spec, and a `Program.cs` scaffold.
+C# type mapping lives in `packages/gen-dotnet/src/type-map.ts`. Union schemas map to `object` for now. `[JsonDerivedType]` polymorphism is not emitted.
 
 ### 5.8 TypeScript client output (target quality)
 
@@ -688,7 +622,7 @@ Paste each prompt separately. Wait until it is green (`pnpm turbo run lint typec
 > Implement `packages/cli` with commands `init`, `generate`, `check`, `lint`, `diff` per Section 6 (commander + @clack/prompts). Implement exit codes, `--json`, `--watch` (chokidar), colored output. `check` = run pipeline in dry-run and fail if any generated file would change. `lint` rules: requireOperationIds, requireExamples, noDuplicateOperationIds, consistentNaming. `diff` = classify breaking vs non-breaking changes (removed path/op, new required param/field, type narrowing, removed enum value).
 
 **Phase 4: .NET generator**
-> Implement `packages/gen-dotnet` using Handlebars templates in Section 5.7 and the type map in 5.6. Output: records for DTOs, enums, abstract `XxxControllerBase`, scaffold `XxxController`, `IXxxService` (generated) + scaffold `XxxService`, FluentValidation validators, `AddGeneratedApi()` DI extension, ProblemDetails handler, Program.cs/csproj scaffold. Add golden snapshots and a CI job that builds the generated petstore + ecommerce projects with `dotnet build`.
+> Implement `packages/gen-dotnet` using string-builder output (Section 5.7; no template engine) and the type map in 5.6. Output: records for DTOs, enums, abstract `XxxControllerBase`, scaffold `XxxController`, `IXxxService` (generated) + scaffold `XxxService`, FluentValidation validators, `AddGeneratedApi()` DI extension, ProblemDetails handler, Program.cs/csproj scaffold. Add golden snapshots and a CI job that builds the generated petstore + ecommerce projects with `dotnet build`.
 
 **Phase 5: TS client + Zod**
 > Implement `packages/gen-ts-client` per 5.8: typed types, Zod schemas, `createClient` with auth hook, retries, ApiError/ProblemDetails, runtime response validation, tree-shakable per-tag modules, multipart support. Tests with vitest and a local fake server. Output must pass `tsc --strict --noEmit`.

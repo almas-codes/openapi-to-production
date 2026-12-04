@@ -7,3 +7,4 @@ export * from './writer/safe-write.js';
 export * from './pipeline/topo-sort.js';
 export * from './pipeline/run.js';
 export * from './config/index.js';
+export * from './diff/index.js';

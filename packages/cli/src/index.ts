@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { Command } from 'commander';
+import { Command, Option } from 'commander';
 import { initCommand } from './commands/init.js';
 import { generateCommand } from './commands/generate.js';
 import { checkCommand } from './commands/check.js';
@@ -50,9 +50,17 @@ program
 
 program
   .command('diff')
-  .description('Detect breaking and non-breaking changes between two specs')
+  .description('Classify changes between two specs as breaking, non-breaking or documentation-only')
   .argument('<oldSpec>', 'Path to base OpenAPI spec')
   .argument('<newSpec>', 'Path to modified OpenAPI spec')
-  .action(diffCommand);
+  .addOption(
+    new Option('--fail-on <level>', 'Exit 1 when breaking changes exist (none = report only)')
+      .choices(['breaking', 'none'])
+      .default('breaking')
+  )
+  .option('--json', 'Print the report as JSON')
+  .action((oldSpec: string, newSpec: string, opts: { failOn: 'breaking' | 'none'; json?: boolean }) =>
+    diffCommand(oldSpec, newSpec, { failOn: opts.failOn, json: opts.json })
+  );
 
 program.parse(process.argv);
