@@ -1,7 +1,7 @@
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import pc from 'picocolors';
-import { loadSpec, runPipeline, type Logger } from '@o2p/core';
+import { loadSpec, renderGenerated, runPipeline, type Logger } from '@o2p/core';
 
 export async function checkCommand(options: { config?: string }) {
   const configPath = path.resolve(process.cwd(), options.config || 'o2p.config.ts');
@@ -36,10 +36,12 @@ export async function checkCommand(options: { config?: string }) {
     const fs = await import('node:fs/promises');
 
     for (const f of result.files) {
+      // Scaffold files belong to the user after the first run, so they cannot drift.
+      if (f.kind === 'scaffold') continue;
       try {
         const current = await fs.readFile(f.absPath, 'utf8');
-        const body = f.content;
-        if (!current.includes(body.slice(0, 100))) {
+        // Compare the exact file text (header + body): any edit to a generated file is drift.
+        if (current !== renderGenerated(f.absPath, f.content)) {
           console.log(pc.red(`✖ Drift detected in: ${f.absPath}`));
           hasDrift = true;
         }

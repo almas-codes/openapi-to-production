@@ -36,7 +36,7 @@ program
 
 program
   .command('mock')
-  .description('Start realistic OpenAPI mock server with validation')
+  .description('Start a fake-data mock server from an OpenAPI spec (no request validation)')
   .option('-s, --spec <path>', 'Path to openapi.yaml', './openapi.yaml')
   .option('-p, --port <port>', 'Port number to listen on', (v) => parseInt(v, 10), 4010)
   .option('-d, --delay <ms>', 'Simulated response delay in milliseconds', (v) => parseInt(v, 10), 0)

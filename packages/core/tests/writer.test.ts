@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { safeWrite } from '../src/writer/safe-write.js';
+import { safeWrite, renderGenerated } from '../src/writer/safe-write.js';
 
 describe('Safe File Writer', () => {
   let tempDir: string;
@@ -118,6 +118,12 @@ describe('Safe File Writer', () => {
     expect(outcome.status).toBe('conflict');
     expect(outcome.reason).toBe('no-header');
     expect(await fs.readFile(jsonPath, 'utf8')).toBe('{"mine":true}\n');
+  });
+
+  it('renderGenerated returns exactly the bytes safeWrite writes', async () => {
+    const filePath = path.join(tempDir, 'Model.cs');
+    await safeWrite({ absPath: filePath, path: 'Model.cs', content: 'class A {}\n', kind: 'generated' });
+    expect(await fs.readFile(filePath, 'utf8')).toBe(renderGenerated(filePath, 'class A {}\n'));
   });
 
   it('skips existing scaffold files', async () => {

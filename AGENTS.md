@@ -17,7 +17,7 @@
 - `packages/gen-nextjs` (`nextjs`, depends on `ts-client`): `actions.ts`.
 - `packages/gen-tests` (`tests`), `packages/gen-postman` (`postman`), `packages/gen-docs` (`docs`).
 - `packages/mock-server`: `startMock(spec, opts)` / `fakeFromSchema` (Fastify).
-- `examples/petstore`, `examples/ecommerce`: `openapi.yaml` fixtures plus an `o2p.config.ts` each (dotnet + ts-client output to `examples/<x>/generated/`, gitignored). CI e2e runs generate, check and `dotnet build` on them. They contain no `package.json`.
+- `examples/petstore`, `examples/ecommerce`: `openapi.yaml` fixtures plus an `o2p.config.ts` each (all 7 generators, output to `examples/<x>/generated/`, gitignored). CI e2e runs generate, check and `dotnet build` on the backend. Generated TS (client, hooks, Next actions, Vitest tests) was verified `tsc --strict` in a scratch project, not in CI. They contain no `package.json`.
 - `examples/diff/v1.yaml`, `v2.yaml`: a small before/after pair for `o2p diff`.
 - `e2e/e2e.test.ts`: dry-run of all 7 generators on the ecommerce spec (no network, no browser).
 - `o2p.config.ts`: root dogfood config (ecommerce spec → `./generated/`, gitignored).
@@ -63,6 +63,7 @@
 - Public contract, do not break: `@o2p/core` exports (`Generator`, `GeneratedFile`, `FileKind`, `ApiSpec`, `defineGenerator`, `defineConfig`, `runPipeline`, `loadSpec`). Also the `o2p-hash:` header format, the `<file>.o2p-hash` sidecar, generator `name` strings (used by `dependsOn`), CLI flags, and exit codes.
 - Fixed: the CI e2e job now matches the examples (generate, check, `dotnet build`). `handlebars` and `@apidevtools/swagger-parser` were removed as unused.
 - Known gaps in `o2p diff`: response fields going required→optional, and union changes beyond variant add/remove, are not detected. Removing an optional response field is classed non-breaking.
+- `o2p mock` does no request validation (ajv was removed as unused). `o2p check` compares exact file text for generated files and skips scaffold files. The `docs` HTML is self-contained (no external spec file). The vitest `tests` output needs `clientImport` set to the client's path relative to the tests folder.
 - Before finishing: `pnpm build && pnpm typecheck && pnpm test`. CI runs `pnpm turbo run lint typecheck test test:e2e build`.
 
 <!-- BEGIN:turborepo-agent-rules -->

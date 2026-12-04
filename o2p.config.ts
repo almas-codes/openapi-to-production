@@ -33,6 +33,7 @@ export default defineConfig({
     tests({
       out: './generated/tests',
       target: 'both',
+      clientImport: '../frontend/api/client.js',
     }),
     postman({
       out: './generated/postman',

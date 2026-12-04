@@ -11,6 +11,8 @@ export const TestsOptionsSchema = z.object({
   out: z.string(),
   target: z.enum(['dotnet', 'vitest', 'both']).default('both'),
   namespace: z.string().default('Acme.Api.Tests'),
+  /** Import path of the generated client, relative to the vitest output folder. */
+  clientImport: z.string().default('../client.js'),
 });
 
 export type TestsOptions = z.infer<typeof TestsOptionsSchema>;
@@ -49,7 +51,7 @@ export default function tests(options: Partial<TestsOptions> & { out: string }) 
 
         // 2. Vitest Contract Tests for TypeScript
         if (opts.target === 'vitest' || opts.target === 'both') {
-          let vitestCode = `import { describe, it, expect } from 'vitest';\nimport { createClient } from '../client.js';\n\ndescribe('API Client Contract Tests', () => {\n  const client = createClient({ baseUrl: 'http://localhost:5000' });\n\n`;
+          let vitestCode = `import { describe, it, expect } from 'vitest';\nimport { createClient } from '${opts.clientImport}';\n\ndescribe('API Client Contract Tests', () => {\n  const client = createClient({ baseUrl: 'http://localhost:5000' });\n\n`;
 
           for (const op of spec.operations) {
             const tag = camel(op.tag || 'default');

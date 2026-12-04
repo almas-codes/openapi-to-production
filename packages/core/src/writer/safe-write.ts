@@ -157,3 +157,8 @@ async function fileExists(filePath: string): Promise<boolean> {
     return false;
   }
 }
+
+/** Returns the exact text o2p writes for a generated file: hash header plus body. */
+export function renderGenerated(absPath: string, body: string): string {
+  return header(sha(body), path.extname(absPath)) + body;
+}
