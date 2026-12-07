@@ -15,18 +15,32 @@ interface RawOpenApiSpec {
   servers?: { url?: string; description?: string }[];
   tags?: { name?: string; description?: string }[];
   paths?: Record<string, Record<string, unknown>>;
+  security?: unknown[];
   components?: {
     schemas?: Record<string, unknown>;
     securitySchemes?: Record<string, unknown>;
+    parameters?: Record<string, unknown>;
+    requestBodies?: Record<string, unknown>;
+    responses?: Record<string, unknown>;
   };
 }
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Scheme names of each security requirement object: an OR of ANDs. */
+const toAlternatives = (list: unknown[]): string[][] => list.filter(isRecord).map((req) => Object.keys(req).sort());
 
 export class IrBuilder {
   private hoistedSchemas: Record<string, NamedSchema> = {};
   private rawComponents: Record<string, unknown> = {};
+  private rawDoc: RawOpenApiSpec = {};
+  /** `$ref`s currently being merged into an `allOf`, to stop on cycles. */
+  private allOfStack = new Set<string>();
 
   public build(raw: RawOpenApiSpec): ApiSpec {
     this.hoistedSchemas = {};
+    this.rawDoc = raw;
+    this.allOfStack = new Set();
     this.rawComponents = raw.components?.schemas ?? {};
 
     // 1. Process all declared component schemas
@@ -54,11 +68,16 @@ export class IrBuilder {
         const tag = Array.isArray(rawOp.tags) && rawOp.tags.length > 0 ? String(rawOp.tags[0]) : 'Default';
         const opId = (rawOp.operationId as string) || `${method}${pascal(pathStr.replace(/[^a-zA-Z0-9]/g, ''))}`;
 
-        // Parameters
+        // Parameters: path-level first, then operation-level ones override by (in, name).
         const parameters: Parameter[] = [];
-        const rawParams = Array.isArray(rawOp.parameters) ? rawOp.parameters : [];
-        for (const p of rawParams) {
-          const paramObj = p as Record<string, unknown>;
+        const rawParams = new Map<string, Record<string, unknown>>();
+        for (const list of [(pathItem as Record<string, unknown>).parameters, rawOp.parameters]) {
+          for (const p of Array.isArray(list) ? list : []) {
+            const resolved = this.deref(p);
+            if (resolved) rawParams.set(`${String(resolved.in)}:${String(resolved.name)}`, resolved);
+          }
+        }
+        for (const paramObj of rawParams.values()) {
           const pName = String(paramObj.name);
           const pIn = paramObj.in as Parameter['in'];
           const pRequired = Boolean(paramObj.required || pIn === 'path');
@@ -78,8 +97,8 @@ export class IrBuilder {
 
         // Request Body
         let requestBody: Operation['requestBody'] | undefined;
-        if (rawOp.requestBody && typeof rawOp.requestBody === 'object') {
-          const rb = rawOp.requestBody as Record<string, unknown>;
+        const rb = this.deref(rawOp.requestBody);
+        if (rb) {
           const content = rb.content as Record<string, { schema?: Record<string, unknown> }> | undefined;
           if (content) {
             const contentType = Object.keys(content)[0] || 'application/json';
@@ -96,7 +115,8 @@ export class IrBuilder {
         // Responses
         const responses: Operation['responses'] = [];
         const rawResponses = (rawOp.responses as Record<string, Record<string, unknown>>) ?? {};
-        for (const [status, rObj] of Object.entries(rawResponses)) {
+        for (const [status, rawResp] of Object.entries(rawResponses)) {
+          const rObj = this.deref(rawResp);
           let rSchema: Schema | undefined;
           let rContentType: string | undefined;
 
@@ -127,6 +147,12 @@ export class IrBuilder {
           }
         }
 
+        const effectiveSecurity = Array.isArray(rawOp.security)
+          ? rawOp.security
+          : Array.isArray(raw.security)
+            ? raw.security
+            : [];
+
         operations.push({
           id: opId,
           tag: pascal(tag),
@@ -138,6 +164,7 @@ export class IrBuilder {
           requestBody,
           responses,
           security,
+          securityRequirements: toAlternatives(effectiveSecurity),
         });
       }
     }
@@ -184,6 +211,49 @@ export class IrBuilder {
     };
   }
 
+  /** Looks up a local JSON pointer such as `#/components/parameters/Limit`. */
+  private lookupRef(ref: string): unknown {
+    if (!ref.startsWith('#/')) return undefined;
+    let node: unknown = this.rawDoc;
+    for (const part of ref.slice(2).split('/')) {
+      const key = part.replace(/~1/g, '/').replace(/~0/g, '~');
+      node = isRecord(node) ? node[key] : undefined;
+    }
+    return node;
+  }
+
+  /** Follows `$ref` chains (parameters, request bodies, responses). Throws on a cycle. */
+  private deref(value: unknown): Record<string, unknown> | undefined {
+    let current = value;
+    const seen = new Set<string>();
+    while (isRecord(current) && typeof current.$ref === 'string') {
+      const ref = current.$ref;
+      if (seen.has(ref)) throw new Error(`Circular $ref: ${ref}`);
+      seen.add(ref);
+      current = this.lookupRef(ref);
+    }
+    return isRecord(current) ? current : undefined;
+  }
+
+  /** Properties contributed by one `allOf` entry; `$ref` entries are expanded, cycles are skipped. */
+  private allOfProperties(sub: unknown, contextName: string): Property[] {
+    if (!isRecord(sub)) return [];
+    if (typeof sub.$ref === 'string') {
+      const ref = sub.$ref;
+      const target = this.lookupRef(ref);
+      if (this.allOfStack.has(ref) || !isRecord(target)) return [];
+      this.allOfStack.add(ref);
+      try {
+        return this.allOfProperties(target, contextName);
+      } finally {
+        this.allOfStack.delete(ref);
+      }
+    }
+    // Top-level mode keeps inline objects inline, so their properties can be merged.
+    const normalized = this.normalizeSchema(sub, contextName, true);
+    return normalized.kind === 'object' ? normalized.properties : [];
+  }
+
   private normalizeSchema(raw: Record<string, unknown>, contextName: string, isTopLevel = false): Schema {
     if (!raw || typeof raw !== 'object') {
       return { kind: 'primitive', type: 'string' };
@@ -198,22 +268,17 @@ export class IrBuilder {
 
     // Handle allOf (merge)
     if (Array.isArray(raw.allOf)) {
-      const mergedProps: Property[] = [];
-      const requiredSet = new Set<string>();
-
+      const merged = new Map<string, Property>();
       for (const sub of raw.allOf) {
-        const normalizedSub = this.normalizeSchema(sub as Record<string, unknown>, contextName);
-        if (normalizedSub.kind === 'object') {
-          for (const prop of normalizedSub.properties) {
-            mergedProps.push(prop);
-            if (prop.required) requiredSet.add(prop.name);
-          }
+        for (const prop of this.allOfProperties(sub, contextName)) {
+          const prev = merged.get(prop.name);
+          merged.set(prop.name, { ...prop, required: prop.required || Boolean(prev?.required) });
         }
       }
 
       return {
         kind: 'object',
-        properties: mergedProps,
+        properties: [...merged.values()],
       };
     }
 

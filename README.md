@@ -21,7 +21,7 @@
 
 Other CLI commands: `o2p generate` (with `--dry-run`, `--force`, `--watch`), `o2p check` (drift detection), and `o2p lint` (spec quality rules).
 
-Generated files carry an `o2p-hash` header. Regeneration overwrites a file only while its body still matches that hash. Scaffold files are written once and never touched again. See [ADR-002](docs/adr/ADR-002-generated-vs-scaffold-files.md).
+Generated files carry an `o2p-hash` header. Regeneration overwrites a file only while its body still matches that hash. Scaffold files are written once and then skipped on every later run, unless you pass `--force`, which overwrites them too. See [ADR-002](docs/adr/ADR-002-generated-vs-scaffold-files.md).
 
 ## Why
 
@@ -104,14 +104,16 @@ pnpm o2p diff examples/diff/v1.yaml examples/diff/v2.yaml
 Real output for the two example specs:
 
 ```text
-🚨 Breaking changes (4):
+🚨 Breaking changes (3):
   - [operation-removed] DELETE /pets/{petId}: operation DELETE /pets/{petId} removed
   - [parameter-required] GET /pets > parameter query:owner: new required parameter 'owner' (query)
-  - [enum-value-removed] GET /pets > parameter query:status: enum value 'sold' removed
-  - [enum-value-removed] GET /pets > response 200[].status: enum value 'sold' removed
+  - [request-enum-value-removed] GET /pets > parameter query:status: enum value 'sold' removed
 
-✨ Non-breaking changes (2):
+✨ Non-breaking changes (5):
+  - [response-enum-value-removed] GET /pets > response 200[].status: enum value 'sold' removed
   - [response-field-added] GET /pets > response 200[].weight: field 'weight' added to response
+  - [response-enum-value-removed] GET /pets/{petId} > response 200.status: enum value 'sold' removed
+  - [response-field-added] GET /pets/{petId} > response 200.weight: field 'weight' added to response
   - [request-field-added] POST /pets > request body.vaccinated: optional field 'vaccinated' added to request
 
 📝 Documentation-only changes (2):
@@ -125,19 +127,25 @@ Severity by rule:
 
 | Severity | Rules |
 | --- | --- |
-| Breaking | `path-removed`, `operation-removed`, `response-status-removed`, `parameter-required` (new required parameter, or optional made required), `request-body-required`, `request-field-required` (new required request field, or optional made required), `response-field-removed` (required field only), `type-changed`, `enum-value-removed`, `union-variant-removed`, `security-requirement-added` |
-| Non-breaking | `operation-added`, `parameter-added`, `parameter-removed`, `request-body-added`, `request-body-removed`, `request-field-added`, `request-field-removed`, `response-status-added`, `response-field-added`, `response-optional-field-removed`, `enum-value-added`, `union-variant-added`, `security-requirement-removed` |
+| Breaking | `path-removed`, `operation-removed`, `response-status-removed`, `parameter-required` (new required parameter, or optional made required), `request-body-required`, `request-content-type-changed`, `request-field-required` (new required request field, or optional made required), `request-constraint-tightened` (smaller `maxLength`/`maximum`/`maxItems`, larger `minLength`/`minimum`/`minItems`, new or changed `pattern`), `request-nullable-removed`, `request-enum-value-removed`, `request-union-variant-removed`, `response-body-removed`, `response-content-type-changed`, `response-field-removed` (required field only), `response-field-optional` (required field made optional), `response-nullable-added`, `response-enum-value-added`, `response-union-variant-added`, `type-changed`, `security-alternative-removed`, `security-scheme-added` |
+| Non-breaking | `operation-added`, `parameter-added`, `parameter-removed`, `request-body-added`, `request-body-removed`, `request-field-added`, `request-field-removed`, `request-nullable-added`, `request-enum-value-added`, `request-union-variant-added`, `response-status-added`, `response-body-added`, `response-field-added`, `response-optional-field-removed`, `response-nullable-removed`, `response-enum-value-removed`, `response-union-variant-removed`, `security-alternative-added`, `security-scheme-removed` |
 | Documentation | `operation-deprecated`, `summary-changed`, `info-changed` |
+
+Direction decides enum, union and `nullable` rules. A request is read by the server, so accepting less (a removed enum value or variant) breaks clients that send it. A response is read by the client, so returning more (a new enum value or variant, `null`, a missing field) breaks clients that handle every case, such as an exhaustive `switch`. There is no separate warning level: those response changes count as breaking and suggest `MAJOR`. Use `--fail-on=none` if you only want the report.
+
+Union variants are matched by `$ref` name, then by discriminator value, then by type and position, and each matched pair is compared field by field. Security is compared as alternatives (any one of them grants access), each a set of schemes that must all be present, with the spec-wide `security` applied to operations that set none. `$ref`s to parameters, request bodies and responses, path-level parameters, and `allOf` entries are resolved before comparing. A schema shared by several operations is reported at each of them.
 
 The suggested bump follows semver: any breaking change means `MAJOR`, otherwise additions mean `MINOR`, otherwise documentation-only changes mean `PATCH`. The rule table lives in [`packages/core/src/diff/rules.ts`](packages/core/src/diff/rules.ts).
 
-Known gaps: a response field that goes from required to optional is not reported. Union changes are detected only as added or removed variants.
+Known gaps: only the first content type of a request or response is compared. Loosened request constraints are not reported.
 
 Flags:
 
 - `--fail-on=breaking` (default): exit code 1 when a breaking change exists.
 - `--fail-on=none`: report only, always exit 0 unless a spec fails to load (exit 3).
 - `--json`: print the report as JSON on stdout, for example to post as a PR comment.
+
+Exit codes: 0 no breaking changes (or `--fail-on=none`), 1 breaking changes found, 3 a spec failed to load or the command line is invalid (unknown option, missing argument, bad `--fail-on` value). `--help` and `--version` exit 0.
 
 ## CI usage
 
@@ -198,7 +206,7 @@ Add `postman({ out: './generated/postman', name: 'My API' })` to the generators 
 Run `o2p diff old.yaml new.yaml --fail-on=breaking` in the pipeline. It exits with code 1 when a breaking change exists. Add `--json` to get a machine-readable report. See [Breaking-change detection](#breaking-change-detection).
 
 **Can I regenerate code without overwriting my changes?**
-Yes. Generated files carry an `o2p-hash` header, and regeneration skips any file whose body no longer matches it. Use `--force` to overwrite anyway. Scaffold files (controllers and services in the backend) are written once and never regenerated.
+Yes. Generated files carry an `o2p-hash` header, and regeneration skips any file whose body no longer matches it. Use `--force` to overwrite anyway. Scaffold files (controllers and services in the backend) are written once and skipped on later runs, but `--force` overwrites them as well.
 
 **Does o2p generate a mock server?**
 `o2p mock --spec openapi.yaml --port 4010` starts a Fastify server that returns faker-generated data for each operation. It does not validate requests yet. Send an `x-mock-status` header (for example `404`) to get a documented response with that status, if the spec defines one.
@@ -218,7 +226,6 @@ With `tsClient({ zod: true })`, `client.ts` and `types.ts` include Zod schemas. 
 - Stronger types in React hooks and Server Actions (replace `any`).
 - Emit `[JsonDerivedType]` for union schemas in the .NET generator.
 - Scaffold an xUnit test project for the generated contract tests.
-- Detect response fields that change from required to optional in `o2p diff`.
 - Publish the CLI to npm.
 
 ## License

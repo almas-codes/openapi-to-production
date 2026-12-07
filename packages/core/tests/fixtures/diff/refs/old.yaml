@@ -1,0 +1,44 @@
+openapi: 3.0.3
+info: { title: Refs, version: 1.0.0 }
+paths:
+  /dogs/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer } }
+      - { name: X-Trace, in: header, required: false, schema: { type: string } }
+    put:
+      operationId: updateDog
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+      requestBody:
+        $ref: '#/components/requestBodies/DogBody'
+      responses:
+        '200':
+          $ref: '#/components/responses/DogResponse'
+components:
+  parameters:
+    Limit: { name: limit, in: query, required: false, schema: { type: integer } }
+  requestBodies:
+    DogBody:
+      required: false
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Dog' }
+  responses:
+    DogResponse:
+      description: ok
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Dog' }
+  schemas:
+    Animal:
+      type: object
+      required: [name, legs]
+      properties:
+        name: { type: string }
+        legs: { type: integer }
+    Dog:
+      allOf:
+        - $ref: '#/components/schemas/Animal'
+        - type: object
+          properties:
+            bark: { type: boolean }

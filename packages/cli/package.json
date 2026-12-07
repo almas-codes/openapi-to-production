@@ -10,7 +10,7 @@
     "scripts":  {
                     "build":  "tsc",
                     "typecheck":  "tsc --noEmit",
-                    "test":  "vitest run --passWithNoTests"
+                    "test":  "vitest run"
                 },
     "dependencies":  {
                          "@clack/prompts":  "^0.8.2",

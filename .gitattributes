@@ -1,0 +1,3 @@
+# Keep LF in the working tree on every OS. o2p writes LF and hashes LF text,
+# so CRLF checkouts of generated files would otherwise look hand-edited.
+* text=auto eol=lf

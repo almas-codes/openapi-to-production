@@ -172,15 +172,15 @@ describe('diffSpecs: breaking-change classification', () => {
     expect(change.message).toContain('integer to string');
   });
 
-  it('flags a removed enum value as breaking and an added one as non-breaking', () => {
+  it('classifies response enum values by direction: added is breaking, removed is not', () => {
     const enumSpec = (values: string[]) =>
       spec({ '/pets/{id}': getPet({}, { $ref: '#/components/schemas/Status' }) }, { Status: { type: 'string', enum: values } });
-    const removed = expectRule(run(enumSpec(['available', 'sold']), enumSpec(['available'])), 'enum-value-removed');
-    expect(removed.severity).toBe('breaking');
+    const removed = expectRule(run(enumSpec(['available', 'sold']), enumSpec(['available'])), 'response-enum-value-removed');
+    expect(removed.severity).toBe('non-breaking');
     expect(removed.message).toContain("'sold'");
 
-    const added = expectRule(run(enumSpec(['available']), enumSpec(['available', 'sold'])), 'enum-value-added');
-    expect(added.severity).toBe('non-breaking');
+    const added = expectRule(run(enumSpec(['available']), enumSpec(['available', 'sold'])), 'response-enum-value-added');
+    expect(added.severity).toBe('breaking');
   });
 
   it('flags a new required request body as breaking', () => {
@@ -206,7 +206,7 @@ describe('diffSpecs: breaking-change classification', () => {
     const newOp = getPet();
     (newOp.get as Obj).security = [{ bearer: [] }];
     const newSpec = spec({ '/pets/{id}': newOp }, PET_SCHEMA);
-    expect(expectRule(run(oldSpec, newSpec), 'security-requirement-added').severity).toBe('breaking');
+    expect(expectRule(run(oldSpec, newSpec), 'security-scheme-added').severity).toBe('breaking');
   });
 
   it('classifies summary and version changes as documentation-only and suggests a patch bump', () => {

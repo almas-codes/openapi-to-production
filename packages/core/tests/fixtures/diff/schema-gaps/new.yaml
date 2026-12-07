@@ -1,0 +1,53 @@
+openapi: 3.0.3
+info: { title: Gaps, version: 1.0.0 }
+paths:
+  /pets:
+    post:
+      operationId: createPet
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: '#/components/schemas/NewPet' }
+      responses:
+        '201':
+          description: created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Pet' }
+        '202':
+          description: accepted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Pet' }
+    get:
+      operationId: listPets
+      responses:
+        '200':
+          description: ok
+  /export:
+    get:
+      operationId: exportPets
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema: { type: string }
+components:
+  schemas:
+    NewPet:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, maxLength: 20 }
+        age: { type: integer, minimum: 1 }
+        code: { type: string, pattern: '^[A-Z]{3}$' }
+        nickname: { type: string }
+    Pet:
+      type: object
+      required: [id]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        tag: { type: string, nullable: true }

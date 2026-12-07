@@ -17,7 +17,13 @@ export interface Operation {
   parameters: Parameter[];
   requestBody?: { required: boolean; contentType: string; schema: Schema };
   responses: { status: string; description: string; schema?: Schema; contentType?: string }[];
+  /** Scheme names from the operation's own `security`, flattened (spec-wide default not applied). */
   security: string[];
+  /**
+   * Effective security as alternatives (OR) of scheme sets (AND), with the spec-wide `security`
+   * applied when the operation has none. `[]` means no security; `[[]]` allows anonymous access.
+   */
+  securityRequirements: string[][];
 }
 
 export interface Parameter {

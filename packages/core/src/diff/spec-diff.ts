@@ -1,6 +1,7 @@
 import type { ApiSpec, Operation, Parameter } from '../ir/types.js';
 import { diffSchema, type SchemaDiffContext } from './schema-diff.js';
 import { makeChange, sortChanges, suggestBump } from './rules.js';
+import { diffSecurity } from './security-diff.js';
 import type { DiffReport, SpecChange } from './types.js';
 
 const opKey = (op: Operation) => `${op.method.toUpperCase()} ${op.path}`;
@@ -17,7 +18,7 @@ export function diffSpecs(oldSpec: ApiSpec, newSpec: ApiSpec): DiffReport {
     oldSchemas: oldSpec.schemas,
     newSchemas: newSpec.schemas,
     changes,
-    visited: new Set(),
+    visiting: new Set(),
   };
 
   if (oldSpec.info.title !== newSpec.info.title || oldSpec.info.description !== newSpec.info.description) {
@@ -75,17 +76,7 @@ function diffOperation(ctx: SchemaDiffContext, oldOp: Operation, newOp: Operatio
     changes.push(makeChange('summary-changed', key, 'operation summary changed'));
   }
 
-  const oldSec = new Set(oldOp.security);
-  const newSec = new Set(newOp.security);
-  for (const s of newSec) {
-    if (!oldSec.has(s)) changes.push(makeChange('security-requirement-added', key, `security requirement '${s}' added`));
-  }
-  for (const s of oldSec) {
-    if (!newSec.has(s)) {
-      changes.push(makeChange('security-requirement-removed', key, `security requirement '${s}' removed`));
-    }
-  }
-
+  diffSecurity(ctx, oldOp.securityRequirements, newOp.securityRequirements, key);
   diffParameters(ctx, oldOp.parameters, newOp.parameters, key);
   diffRequestBody(ctx, oldOp, newOp, key);
   diffResponses(ctx, oldOp, newOp, key);
@@ -135,6 +126,11 @@ function diffRequestBody(ctx: SchemaDiffContext, oldOp: Operation, newOp: Operat
     if (!o.required && n.required) {
       ctx.changes.push(makeChange('request-body-required', loc, 'request body is now required'));
     }
+    if (o.contentType !== n.contentType) {
+      ctx.changes.push(
+        makeChange('request-content-type-changed', loc, `content type changed from ${o.contentType} to ${n.contentType}`)
+      );
+    }
     diffSchema(ctx, o.schema, n.schema, loc, 'request');
   }
 }
@@ -148,7 +144,25 @@ function diffResponses(ctx: SchemaDiffContext, oldOp: Operation, newOp: Operatio
     const newR = newMap.get(status);
     if (!newR) {
       ctx.changes.push(makeChange('response-status-removed', loc, `response ${status} removed`));
-    } else if (oldR.schema && newR.schema) {
+      continue;
+    }
+    // A body is present when the response declares content (with or without a schema).
+    const oldBody = oldR.contentType !== undefined;
+    const newBody = newR.contentType !== undefined;
+    if (oldBody && !newBody) {
+      ctx.changes.push(makeChange('response-body-removed', loc, `response ${status} no longer has a body`));
+    } else if (!oldBody && newBody) {
+      ctx.changes.push(makeChange('response-body-added', loc, `response ${status} now has a body`));
+    } else if (oldBody && newBody && oldR.contentType !== newR.contentType) {
+      ctx.changes.push(
+        makeChange(
+          'response-content-type-changed',
+          loc,
+          `content type changed from ${oldR.contentType} to ${newR.contentType}`
+        )
+      );
+    }
+    if (oldR.schema && newR.schema) {
       diffSchema(ctx, oldR.schema, newR.schema, loc, 'response');
     }
   }

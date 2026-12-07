@@ -77,3 +77,46 @@ describe('IR Builder', () => {
     expect(spec.schemas['CreateOrderRequestStatus'].schema.kind).toBe('enum');
   });
 });
+
+describe('IR Builder: $ref resolution and security', () => {
+  type Raw = Parameters<IrBuilder['build']>[0];
+  const build = (raw: Record<string, unknown>) => new IrBuilder().build(raw as Raw);
+
+  it('stops on allOf cycles and merges $ref entries', () => {
+    const spec = build({
+      paths: {},
+      components: {
+        schemas: {
+          A: { allOf: [{ $ref: '#/components/schemas/B' }, { type: 'object', properties: { a: { type: 'string' } } }] },
+          B: { allOf: [{ $ref: '#/components/schemas/A' }, { type: 'object', properties: { b: { type: 'string' } } }] },
+        },
+      },
+    });
+    const a = spec.schemas.A.schema;
+    expect(a.kind === 'object' && a.properties.map((p) => p.name).sort()).toEqual(['a', 'b']);
+  });
+
+  it('throws on a circular parameter $ref', () => {
+    expect(() =>
+      build({
+        paths: { '/x': { get: { parameters: [{ $ref: '#/components/parameters/P' }], responses: {} } } },
+        components: { parameters: { P: { $ref: '#/components/parameters/P' } } },
+      })
+    ).toThrow(/Circular \$ref/);
+  });
+
+  it('applies spec-wide security unless the operation sets its own', () => {
+    const spec = build({
+      security: [{ bearer: [] }],
+      paths: {
+        '/a': { get: { responses: {} } },
+        '/b': { get: { security: [], responses: {} } },
+        '/c': { get: { security: [{ key: [], bearer: [] }, {}], responses: {} } },
+      },
+    });
+    const req = (path: string) => spec.operations.find((o) => o.path === path)?.securityRequirements;
+    expect(req('/a')).toEqual([['bearer']]);
+    expect(req('/b')).toEqual([]);
+    expect(req('/c')).toEqual([['bearer', 'key'], []]);
+  });
+});

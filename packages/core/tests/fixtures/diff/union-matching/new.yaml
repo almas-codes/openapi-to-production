@@ -1,0 +1,35 @@
+openapi: 3.0.3
+info: { title: Unions, version: 1.0.0 }
+paths:
+  /shapes:
+    get:
+      operationId: getShape
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Drawing' }
+components:
+  schemas:
+    Drawing:
+      type: object
+      required: [shape, samples]
+      properties:
+        shape:
+          oneOf:
+            - type: object
+              required: [type, side]
+              properties:
+                type: { type: string, enum: [square] }
+                side: { type: number }
+            - type: object
+              required: [type, radius]
+              properties:
+                type: { type: string, enum: [circle] }
+                radius: { type: string }
+          discriminator: { propertyName: type }
+        samples:
+          oneOf:
+            - { type: array, items: { type: string } }
+            - { type: array, items: { type: number } }

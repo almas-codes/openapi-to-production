@@ -1,0 +1,38 @@
+openapi: 3.0.3
+info: { title: Direction, version: 2.0.0 }
+paths:
+  /pets:
+    post:
+      operationId: createPet
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/Status' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AnyPetIn' }
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PetOut' }
+components:
+  schemas:
+    Status: { type: string, enum: [available, pending] }
+    Kind: { type: string, enum: [cat, bird] }
+    Cat: { type: object, properties: { meow: { type: boolean } } }
+    Dog: { type: object, properties: { bark: { type: boolean } } }
+    Bird: { type: object, properties: { tweet: { type: boolean } } }
+    AnyPetIn:
+      oneOf: [{ $ref: '#/components/schemas/Cat' }, { $ref: '#/components/schemas/Bird' }]
+    AnyPetOut:
+      oneOf: [{ $ref: '#/components/schemas/Cat' }, { $ref: '#/components/schemas/Bird' }]
+    PetOut:
+      type: object
+      required: [kind, pet]
+      properties:
+        kind: { $ref: '#/components/schemas/Kind' }
+        pet: { $ref: '#/components/schemas/AnyPetOut' }
