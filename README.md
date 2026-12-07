@@ -30,6 +30,41 @@ Generated files carry an `o2p-hash` header. Regeneration overwrites a file only 
 - **Breaking changes are a CI check.** `o2p diff` tells you whether a spec change needs a major version.
 - **Deterministic output.** No timestamps and stable ordering, so diffs in generated code are meaningful.
 
+## Why it's the right choice
+
+- **One config, seven generators.** `o2p generate` builds the ASP.NET Core backend, TypeScript client, React hooks, Next.js Server Actions, contract tests, Postman collection and docs from the same spec, so you keep one OpenAPI file instead of several hand-synced copies.
+- **Hand edits are caught.** `o2p check` compares each generated file with what the generator would produce and exits with code 1 on any drift, so CI can fail when someone edits generated code by hand.
+- **Regeneration keeps your code.** Generated files carry an `o2p-hash` header and are rewritten only while that hash still matches. Controllers and services are scaffolded once and skipped on later runs.
+- **Breaking changes are direction-aware.** `o2p diff` applies different rules to requests and responses, suggests a MAJOR, MINOR or PATCH bump, and with `--fail-on=breaking` exits with code 1 so a pull request can be gated on it.
+- **Output is deterministic.** The generators write no timestamps and keep a stable order, so a diff in generated code reflects a change in the spec.
+
+## How it compares
+
+| Tool | What it is | Pick it instead when |
+| --- | --- | --- |
+| [OpenAPI Generator](https://openapi-generator.tech) | Code generator with templates for many languages and frameworks, on both the client and server side. | You need clients or servers in languages or frameworks that o2p does not generate. |
+| [Kiota](https://learn.microsoft.com/openapi/kiota/) | Microsoft's generator for typed API clients, including C#, Go, Java, Python and TypeScript. | You need the same typed client in several languages and do not need a backend, tests or docs. |
+| [openapi-typescript](https://openapi-ts.dev) | Generates TypeScript types from an OpenAPI document. It does not generate a runtime client. | You want only the types and will write your own fetch code. |
+| [Orval](https://orval.dev) | Generates TypeScript clients, React Query or SWR hooks, Zod schemas and MSW mocks. | You want a TypeScript frontend client and hooks and do not need the ASP.NET Core backend, Postman collection or breaking-change checks. |
+
+OpenAPI Generator and Kiota cover more languages, and OpenAPI Generator and Orval have larger user communities than this project. `o2p` focuses on TypeScript output, with an ASP.NET Core backend, and it is not yet published to npm.
+
+## Key facts
+
+| Item | Value |
+| --- | --- |
+| Node.js | 22.18 or newer for the CLI, which loads `o2p.config.ts`. The root `package.json` declares Node 20 or newer for builds. |
+| pnpm | 9.15 (`packageManager` in `package.json`) |
+| Tests | 51 passing with `pnpm test`, after `pnpm build` |
+| License | MIT |
+| OpenAPI version | 3.x. The loader requires an `openapi` or `swagger` root field and does not check the version number. |
+
+## Who it is for
+
+- Teams that write an OpenAPI spec first and want the ASP.NET Core API, the TypeScript client and the React hooks kept in step with it.
+- Teams that want CI to fail on breaking API changes, without a hosted service.
+- Developers who want to regenerate code without losing the controller and service code they wrote.
+
 ## Quick start
 
 `o2p` is not published to npm yet. Run it from a clone of this repository.
